@@ -54,6 +54,12 @@ The final pass of step 5 runs `tools/finish_female.js`. It uses matching vertice
 
 `tools/catalog.js` holds layers, colours and names; `tools/facts.js` holds the quick facts. With the server running, `node tools/test.js` runs the browser checks (uses Microsoft Edge).
 
+## Preview
+<img width="2494" height="1135" alt="image" src="https://github.com/user-attachments/assets/6f8a9fac-9437-4d2e-9c18-e99a30b21686" />
+<img width="2515" height="1183" alt="image" src="https://github.com/user-attachments/assets/5140dfbd-2967-4396-b380-937a854d0d1b" />
+<img width="2502" height="1292" alt="image" src="https://github.com/user-attachments/assets/f8bd1d9f-f243-4647-a5fd-94019a352e86" />
+
+
 ## Credits and licence
 
 - Models: BodyParts3D, The Database Center for Life Science, CC BY-SA 2.1 Japan
