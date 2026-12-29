@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Human anatomy atlas</title>
+<meta name="claude:search" content="Interactive 3D atlas of the human body, male and female. Peel it apart layer by layer from skin to skeleton, click any of nearly 4,000 parts to read about it, and isolate it with labelled landmarks. A body explorer in the style of a surgical anatomy plate.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23113b3e'/%3E%3Cpath d='M16 26C6 19 6 12 10 9c3-2 5 0 6 2 1-2 3-4 6-2 4 3 4 10-6 17z' fill='%23d2483f'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Libre+Franklin:wght@400;500;600&family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;1,6..72,400&display=swap">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<canvas id="view" tabindex="0" aria-label="3D model of the human body. Drag to rotate, scroll to zoom, click a part to select it."></canvas>
+<svg id="pins" aria-hidden="true"></svg>
+<div id="labels"></div>
+<div id="tip" role="status"></div>
+
+<header>
+  <h1>Human anatomy</h1>
+  <div class="search">
+    <input id="search" type="search" placeholder="Find a part, such as stomach" autocomplete="off" aria-label="Find a part" role="combobox" aria-expanded="false" aria-controls="results">
+    <ul id="results" role="listbox" hidden></ul>
+  </div>
+</header>
+
+<aside id="layers" aria-label="Layers">
+  <button id="layersToggle" class="sheet" aria-expanded="false">Layers</button>
+  <div class="body">
+    <div class="build" role="group" aria-labelledby="sexT"><span id="sexT">Body</span>
+      <button data-sex="0" aria-pressed="true">Male</button><button data-sex="1" aria-pressed="false">Female</button></div>
+    <div class="build" role="group" aria-labelledby="bodyT"><span id="bodyT">Body type</span>
+      <button data-body="1" aria-pressed="false">Lean and muscular</button><button data-body="2" aria-pressed="false">Obese</button>
+      <p id="bodyNote" class="hint" role="status"></p></div>
+    <label class="peel" for="peel"><span>Peel away</span><output id="peelOut"></output></label>
+    <input id="peel" type="range" min="0" max="9" step="1" value="0">
+    <ul id="layerList"></ul>
+  </div>
+</aside>
+
+<aside id="info" aria-label="About this part" hidden></aside>
+
+<nav id="bar" aria-label="View">
+  <div class="views">
+    <button data-view="front">Front</button><button data-view="back">Back</button><button data-view="left">Left</button><button data-view="right">Right</button><button data-view="top">Top</button>
+  </div>
+  <label class="spread" for="explode">Pull apart <input id="explode" type="range" min="0" max="100" value="0"></label>
+  <div><button id="undo" disabled>Undo</button><button id="reset">Reset</button></div>
+</nav>
+
+<div id="iso" hidden>
+  <button id="isoBack">Back to body</button>
+  <label><input id="isoGhost" type="checkbox"> Surroundings</label>
+  <label id="isoPinsL"><input id="isoPins" type="checkbox" checked> Labels</label>
+</div>
+
+<div id="load"><p id="loadText">Loading the body</p><progress id="loadBar" max="1" value="0"></progress></div>
+
+<script type="importmap">{"imports":{"three":"./vendor/three.module.js"}}</script>
+<script type="module" src="app.js"></script>
+</body>
+</html>
