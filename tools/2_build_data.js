@@ -1,6 +1,8 @@
 // Turns the raw Blender export into compact, web-ready files.
 //   node tools/2_build_data.js <raw_dir> <out_dir>     (after tools/body_types.js)
 // One worker per body layer: weld -> smooth normals -> simplify -> quantize -> meshopt.
+import { normals, oct } from './mesh.js';
+import { finishFemale } from './finish_female.js';
 import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -39,28 +41,6 @@ function weld(pos, idx, ...more) {
   return [p, new Uint32Array(t), ...more.map(m => m && Float32Array.from({ length: p.length }, (_, i) => m[keep[i / 3 | 0] * 3 + i % 3]))];
 }
 
-function normals(p, t) {
-  const n = new Float32Array(p.length);
-  for (let i = 0; i < t.length; i += 3) {
-    const a = t[i] * 3, b = t[i + 1] * 3, c = t[i + 2] * 3;
-    const ux = p[b] - p[a], uy = p[b + 1] - p[a + 1], uz = p[b + 2] - p[a + 2];
-    const vx = p[c] - p[a], vy = p[c + 1] - p[a + 1], vz = p[c + 2] - p[a + 2];
-    const x = uy * vz - uz * vy, y = uz * vx - ux * vz, z = ux * vy - uy * vx;
-    for (const k of [a, b, c]) { n[k] += x; n[k + 1] += y; n[k + 2] += z; }
-  }
-  for (let i = 0; i < n.length; i += 3) {
-    const l = Math.hypot(n[i], n[i + 1], n[i + 2]) || 1;
-    n[i] /= l; n[i + 1] /= l; n[i + 2] /= l;
-  }
-  return n;
-}
-
-/** Octahedral normal packed into 16 bits. */
-function oct(x, y, z) {
-  const s = Math.abs(x) + Math.abs(y) + Math.abs(z) || 1; let a = x / s, b = y / s;
-  if (z < 0) { const t = a; a = (1 - Math.abs(b)) * (t < 0 ? -1 : 1); b = (1 - Math.abs(t)) * (b < 0 ? -1 : 1); }
-  return Math.round((a + 1) * 127) * 256 + Math.round((b + 1) * 127) - 32768;
-}
 const box = (p, t) => { const lo = [9, 9, 9], hi = [-9, -9, -9]; for (const v of t) for (let k = 0; k < 3; k++) { const x = p[v * 3 + k]; if (x < lo[k]) lo[k] = x; if (x > hi[k]) hi[k] = x; } return [lo, hi]; }; // from triangles only: the source has a few loose vertices far from their part
 export const MORPH = 0.00002; // metres per step of the body-shape offsets
 
@@ -76,7 +56,7 @@ function tuck(x, f, top, ring) {
 }
 
 async function build({ key, items }) {
-  const TYPES = /^(skin|fat)$/.test(key) ? MALE : [...MALE, ...FEMALE]; // the female body starts at the fascia
+  const TYPES = /^(skin|fat)$/.test(key) ? MALE : [...MALE, ...FEMALE]; // outer layers are fitted after simplification
   await Promise.all([MeshoptSimplifier.ready, MeshoptEncoder.ready]);
   const { bodies, W, U, phi } = workerData, lean = field(phi), cover = workerData.cover.map(field), sw = sampler(W, 6), su = TYPES.map(k => sampler(U[k], 3));
   const fp = fs.openSync(path.join(raw, 'pos.f32')), fi = fs.openSync(path.join(raw, 'idx.u32')), fb = fs.openSync(path.join(raw, 'bodies', 'pieces.bin'));
@@ -154,4 +134,5 @@ else {
   for (const r of results) console.log(r.key.padEnd(14), r.meta.length + ' parts', Math.round(r.before / 1e3) + 'k ->', Math.round(r.in / 3e3) + 'k tris', (r.bytes / 1e6).toFixed(2) + ' MB', r.extra.map(x => (x / 1e6).toFixed(2)).join(' + '));
   console.log('total', (results.reduce((s, r) => s + r.bytes, 0) / 1e6).toFixed(1), 'MB,', Math.round(results.reduce((s, r) => s + r.in, 0) / 3e3) + 'k tris,', ((Date.now() - t0) / 1e3).toFixed(1) + 's');
   finish(results, out, { origin: ORIGIN, span: SPAN, morph: MORPH });
+  await finishFemale(out);
 }

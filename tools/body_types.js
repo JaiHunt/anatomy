@@ -1,4 +1,4 @@
-// Works out the other bodies from the scanned one: lean and muscular, obese, and a female body from the fascia down.
+// Works out the other bodies from the scanned one: lean and muscular, obese, and the female frame and organs.
 //   node tools/body_types.js <raw_dir>        writes <raw_dir>/bodies/
 //
 // 1. pose    arms (and slightly legs) swing out so the bigger bodies fit; each bone moves rigidly
@@ -10,7 +10,7 @@
 //            per-region fat thickness, with gravity and self-contact
 // 4. fat     the space between skin and muscle becomes a solid layer of its own
 // 5. female  bones are reshaped first (see female.js), then soft tissue is solved to follow them and to
-//            make room for the womb, ovaries and tubes. She has no skin or fat layer
+//            make room for the womb, ovaries and tubes. finish_female.js fits the outer layers to the packed meshes
 import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads';
 import fs from 'node:fs';
 import path from 'node:path';

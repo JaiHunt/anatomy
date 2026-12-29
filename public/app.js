@@ -14,7 +14,9 @@ const colData = new Uint8Array(TW * TH * 4), offData = new Float32Array(TW * TH 
 const tCol = new THREE.DataTexture(colData, TW, TH); tCol.colorSpace = THREE.SRGBColorSpace;
 const tOff = new THREE.DataTexture(offData, TW, TH, THREE.RGBAFormat, THREE.FloatType);
 const layers = [];                                         // { solid, ghost, geo, pos, nor, alt }
-const TYPES = ['', 'lean', 'obese', 'female', 'female_lean'], ATTR = ['', 'mA', 'mB', 'mC', 'mD'], shape = new THREE.Vector4(0, 0, 0, 0); // how far the body is blended towards each extra shape
+const TYPES = ['', 'lean', 'obese', 'female', 'female_lean', 'female_obese'];
+const ATTR = TYPES.map((_, i) => 'offset' + i), morphAttrs = ATTR.slice(1);
+const shape = new Float32Array(morphAttrs.length);
 let shown = 0;                                             // whose parts are on screen: 0 male, 1 female
 
 /* ---------- scene ---------- */
@@ -33,10 +35,11 @@ const ctl = new OrbitControls(camera, canvas);
 ctl.enableDamping = !calm.matches; ctl.dampingFactor = .12; ctl.zoomToCursor = true; ctl.maxDistance = 9; ctl.minDistance = .006;
 let dirty = true; const redraw = () => { dirty = true; }; ctl.addEventListener('change', redraw);
 
-const VERT = `attribute float aid; attribute vec4 mA, mB, mC, mD; uniform vec4 uB; uniform float uS, uPush; uniform sampler2D tCol, tOff; uniform float uMode; varying vec3 vC; varying float vHi; varying float vId;\n`;
+const VERT = `attribute float aid; attribute vec4 ${morphAttrs.join(', ')}; uniform float uB[${shape.length}]; uniform float uS, uPush; uniform sampler2D tCol, tOff; uniform float uMode; varying vec3 vC; varying float vHi; varying float vId;\n`;
 const FETCH = `int i_ = int(aid + .5); ivec2 t_ = ivec2(i_ % ${TW}, i_ / ${TW}); vec4 c_ = texelFetch(tCol, t_, 0), o_ = texelFetch(tOff, t_, 0);\n`;
 const CULL = `if (abs(c_.a - uMode) > .2) gl_Position = vec4(2., 2., 2., 1.);\n`;
-const SHAPE = `(mA.xyz * uB.x + mB.xyz * uB.y + mC.xyz * uB.z + mD.xyz * uB.w) * uS`, uS = { value: 0 };
+const blend = term => morphAttrs.map((a, i) => term(a) + ' * uB[' + i + ']').join(' + ');
+const SHAPE = `(${blend(a => a + '.xyz')}) * uS`, uS = { value: 0 };
 const OCT = `vec3 oct_(float w) { w += 32768.; vec2 e = vec2(floor(w / 256.), mod(w, 256.)) / 127. - 1.; vec3 n = vec3(e, 1. - abs(e.x) - abs(e.y)); if (n.z < 0.) n.xy = (1. - abs(n.yx)) * vec2(n.x < 0. ? -1. : 1., n.y < 0. ? -1. : 1.); return normalize(n); }\n`;
 // While the skin is on, everything under it is drawn slightly deeper, so nothing grazes through.
 const PUSH = `if (uPush > 0.) { vec4 v_ = mvPosition; v_.xyz += normalize(v_.xyz) * uPush; v_ = projectionMatrix * v_; gl_Position.z = v_.z / v_.w * gl_Position.w; }\n`, push8 = { value: 0 }, push0 = { value: 0 };
@@ -44,7 +47,9 @@ function material(rough, ghost, push) {
   const m = new THREE.MeshStandardMaterial({ roughness: rough, side: ghost ? THREE.FrontSide : THREE.DoubleSide, transparent: ghost, depthWrite: !ghost });
   m.onBeforeCompile = s => {
     Object.assign(s.uniforms, { tCol: { value: tCol }, tOff: { value: tOff }, uB: { value: shape }, uS, uPush: push, uMode: { value: ghost ? .5 : 1 } });
-    s.vertexShader = VERT + OCT + s.vertexShader.replace('#include <beginnormal_vertex>', '#include <beginnormal_vertex>\nfloat b_ = uB.x + uB.y + uB.z + uB.w; if (b_ > 0.) objectNormal = normalize(objectNormal * (1.0001 - b_) + oct_(mA.w) * uB.x + oct_(mB.w) * uB.y + oct_(mC.w) * uB.z + oct_(mD.w) * uB.w);')
+    s.vertexShader = VERT + OCT + s.vertexShader.replace('#include <beginnormal_vertex>', `#include <beginnormal_vertex>
+      float b_ = ${blend(() => '1.')};
+      if (b_ > 0.) objectNormal = normalize(objectNormal * (1.0001 - b_) + ${blend(a => 'oct_(' + a + '.w)')});`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>\n${FETCH} transformed += o_.xyz + ${SHAPE}; vC = c_.rgb; vHi = o_.w;`)
       .replace('#include <project_vertex>', '#include <project_vertex>\n' + PUSH + CULL);
     s.fragmentShader = 'varying vec3 vC; varying float vHi;\n' + s.fragmentShader
@@ -69,12 +74,11 @@ const snap = () => ({ lay: [...st.lay], grp: st.grp.map(g => [...g]), hidden: ne
 const push = () => { history.push(snap()); if (history.length > 60) history.shift(); $('undo').disabled = false; };
 let hover = -1, explode = 0;
 
-const typeNow = () => st.sex ? st.body ? 4 : 3 : st.body;
-// Some organs belong to one sex, and the female body has no skin or fat layer.
-const inBody = (s, sex = st.sex) => s.x ? s.x === sex + 1 : !(sex && s.L < layerIdx.fascia);
+const typeNow = () => st.sex * 3 + st.body;
+const inBody = (s, sex = st.sex) => !s.x || s.x === sex + 1;
 const modeOf = s => {
   if (!inBody(s, shown)) return 0;
-  if (st.iso) return st.iso.set.has(s.id) ? (st.hidden.has(s.id) ? 0 : s.gl && st.iso.set.size > 1 ? 1 : 2) : st.ghost && !s.alt && s.L !== layerIdx.attach && s.L !== layerIdx.skin && s.L !== layerIdx.fat && s.L !== layerIdx.fascia && s.L !== layerIdx.muscles ? 1 : 0;
+  if (st.iso) return st.iso.set.has(s.id) ? (st.hidden.has(s.id) ? 0 : (s.gl || s.L === layerIdx.fat) && st.iso.set.size > 1 ? 1 : 2) : st.ghost && !s.alt && s.L !== layerIdx.attach && s.L !== layerIdx.skin && s.L !== layerIdx.fat && s.L !== layerIdx.fascia && s.L !== layerIdx.muscles ? 1 : 0;
   if (st.hidden.has(s.id)) return 0;
   if (st.shown.has(s.id)) return 2;
   if (s.alt || !st.grp[s.L][s.g]) return 0;
@@ -101,7 +105,7 @@ function sync() {
     for (let a = 0; a < 3; a++) offData[o + a] = k ? (m[a] - c[a]) * w[a] * k / span : 0;
     offData[o + 3] = sel?.has(s.id) ? 1 : s.id === hover ? .55 : 0;
   }
-  tOff.needsUpdate = true; push8.value = !shown && !st.iso && !k && st.lay[layerIdx.skin] === 2 ? .008 : 0;
+  tOff.needsUpdate = true; push8.value = !st.iso && !k && st.lay[layerIdx.skin] === 2 ? .008 : 0;
   // draw only the index ranges in use
   layers.forEach((L, i) => {
     if (!L) return;
@@ -150,8 +154,12 @@ function shift(ease) {
 }
 
 /* ---------- body types ---------- */
-const NOTE = ['', 'Muscles enlarged and nearly all fat removed. Worked out from the scanned body, not a scan of someone else.', 'Fat added under the skin and around the gut. Worked out from the scanned body, not a scan of someone else.', 'Shown from below the skin and fat. The pelvis and its organs follow a real female scan; the rest is the male scan reshaped to average female proportions.', 'Muscles enlarged by estimate. Shown from below the skin and fat.'];
-const fetched = [Promise.resolve()]; let morph = null, wanted = 0;
+const NOTE = ['', 'Muscles enlarged and nearly all fat removed. Worked out from the scanned body, not a scan of someone else.', 'Fat added under the skin and around the gut. Worked out from the scanned body, not a scan of someone else.',
+  'The pelvis and pelvic organs follow a female scan. The rest is reshaped from the male atlas, with estimated skin and fat.',
+  'Female model with estimated muscle growth and reduced body fat. The pelvis and pelvic organs follow a female scan.',
+  'Female model with extra fat under the skin and around the gut. The pelvis and pelvic organs follow a female scan.'];
+const fetched = [Promise.resolve()];
+let morph = null;
 /** Fetch the offsets that turn the scanned body into another shape, once. */
 function loadShape(t) {
   return fetched[t] ??= Promise.all(M.layers.map(async (L, i) => {
@@ -163,27 +171,32 @@ function loadShape(t) {
   })).catch(e => { fetched[t] = undefined; throw e; });
 }
 function showBody(say) {
-  document.querySelectorAll('[data-body]').forEach(b => { b.setAttribute('aria-pressed', +b.dataset.body === st.body); b.disabled = !!st.sex && b.dataset.body === '2'; b.title = b.disabled ? 'Only for the male body: nearly all of this change is in the skin and fat' : ''; });
+  document.querySelectorAll('[data-body]').forEach(b => b.setAttribute('aria-pressed', +b.dataset.body === st.body));
   document.querySelectorAll('[data-sex]').forEach(b => b.setAttribute('aria-pressed', +b.dataset.sex === st.sex));
   $('bodyNote').textContent = say || NOTE[typeNow()];
 }
 /** Blend to the body chosen in st.sex and st.body. */
 function toBody() {
   const t = typeNow(), go = t => {
-    const to = new THREE.Vector4(0, 0, 0, 0); if (t) to.setComponent(t - 1, 1);
-    if (st.sex) shown = 1; // her skin goes before the change and his comes back after it
-    if (calm.matches || shape.equals(to)) { shape.copy(to); morph = null; shown = st.sex; } else morph = { t: 0, a: shape.clone(), b: to }; clearAuto(); sync(); if (st.iso) buildPins();
+    const to = new Float32Array(shape.length);
+    if (t) to[t - 1] = 1;
+    // Sex-specific meshes have no counterpart to interpolate from.
+    const sexChanged = shown !== st.sex;
+    shown = st.sex;
+    if (sexChanged || calm.matches || shape.every((v, i) => v === to[i])) { shape.set(to); morph = null; }
+    else morph = { t: 0, a: shape.slice(), b: to };
+    clearAuto(); sync(); if (st.iso) buildPins();
   };
   showBody(); if (!t) return go(0);
   if (M.layers.some((L, i) => L.extra[t - 1] && !layers[i]?.alt[t])) showBody('Loading this body');
-  return loadShape(t).then(() => { if (typeNow() !== t) return; showBody(); go(t); }, () => { if (typeNow() !== t) return; st.body = 0; if (!fetched[typeNow()]) st.sex = 0; keepParts(); go(typeNow()); select(st.sel); showBody('This body could not be loaded. Try again.'); });
+  return loadShape(t).then(() => { if (typeNow() !== t) return; showBody(); go(t); }, () => { if (typeNow() !== t) return; st.body = 0; if (layers.some(L => !L.alt[typeNow()])) st.sex = 0; keepParts(); go(typeNow()); select(st.sel); showBody('This body could not be loaded. Try again.'); });
 }
 /** Drop anything selected or isolated that the current body doesn't have. */
 function keepParts() {
   const f = x => { const ids = x.ids.filter(i => inBody(byId[i])); return ids.length ? { ...x, ids } : null; };
   if (st.sel) st.sel = f(st.sel); if (st.iso) { const x = f(st.iso.x), set = [...st.iso.set].filter(i => inBody(byId[i])); st.iso = x && set.length ? { set: new Set(set), x } : null; }
 }
-function setBody(sex, t) { push(); const was = st.iso, had = st.sex; st.sex = sex; st.body = sex && t === 2 ? 0 : t; if (sex !== had) keepParts(); toBody(); select(st.sel); if (st.iso) frame([...st.iso.set]); else if (was || sex !== had) frame(home()); }
+function setBody(sex, t) { push(); const was = st.iso, had = st.sex; st.sex = sex; st.body = t; if (sex !== had) keepParts(); toBody(); select(st.sel); if (st.iso) frame([...st.iso.set]); else if (was || sex !== had) frame(home()); }
 
 /* ---------- picking ---------- */
 function idPass(rt, w, h, px) {
@@ -193,6 +206,15 @@ function idPass(rt, w, h, px) {
   renderer.setRenderTarget(rt); renderer.setClearAlpha(0); renderer.clear(); renderer.render(scene, camera);
   renderer.readRenderTargetPixels(rt, 0, 0, w, h, px); renderer.setRenderTarget(null); renderer.setClearAlpha(bg);
   layers.forEach((L, i) => { if (L) L.ghost.visible = g[i]; }); scene.overrideMaterial = null; scene.environment = env;
+}
+// A single depth-tested ID image for labels and whole-body coverage checks.
+function idImage(w, h) {
+  const rt = new THREE.WebGLRenderTarget(w, h), px = new Uint8Array(w * h * 4);
+  shift(); idPass(rt, w, h, px); rt.dispose();
+  return (x, y) => {
+    const i = 4 * (Math.floor(x) + w * (h - 1 - Math.floor(y)));
+    return px[i] + px[i + 1] * 256 - 1;
+  };
 }
 function pick(x, y) {
   camera.setViewOffset(innerWidth, innerHeight, sx + x, sy + y, 1, 1); idPass(pickRT, 1, 1, pickPx); shift();
@@ -225,7 +247,7 @@ const inBrain = n => { for (let p = n; p >= 0; p = M.nodes[p].p) if (M.nodes[p].
 const partSel = id => { const s = byId[id], ids = [id]; if (s.L === layerIdx.organs && !/bronch/i.test(s.n)) { const n = M.nodes.findIndex(k => k.s === id); if (n >= 0) for (const i of under(n)) if (i !== id && !byId[i].alt && byId[i].L === s.L) ids.push(i); } return { ids, s: id }; };
 const groupSel = n => { const N = M.nodes[n]; const ids = under(n).filter(i => byId[i].L !== layerIdx.attach && !(byId[i].L === layerIdx.nerves && byId[i].g === 1 && inBrain(n))), here = ids.filter(i => inBody(byId[i])); return { ids: here.length ? here : ids, node: n, s: N.s }; };
 /** Go to the body that has a part, if this one doesn't, and give the part back. */
-const meet = go => { let x = go(); if (!x.ids.some(i => inBody(byId[i]))) { st.sex = 1 - st.sex; if (st.sex && st.body === 2) st.body = 0; toBody(); x = go(); } return x; };
+const meet = go => { let x = go(); if (!x.ids.some(i => inBody(byId[i]))) { st.sex = 1 - st.sex; toBody(); x = go(); } return x; };
 const slug = t => t.toLowerCase().normalize('NFD').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
 const titleOf = x => x.node !== undefined ? M.nodes[x.node].n : full(byId[x.s]);
 function select(x) {
@@ -302,9 +324,8 @@ const NS = 'http://www.w3.org/2000/svg';
 function addPin(text, go, o) { const b = el('button', { textContent: text, title: text, onclick: go }); $('labels').append(b); const line = document.createElementNS(NS, 'line'), dot = document.createElementNS(NS, 'circle'); dot.setAttribute('r', 2.5); $('pins').append(line, dot); pins.push({ b, line, dot, ...o }); }
 /** Label a group by looking at which parts are really visible from here. */
 function autoPins() {
-  const w = Math.round(innerWidth / 3), h = Math.round(innerHeight / 3), rt = new THREE.WebGLRenderTarget(w, h), px = new Uint8Array(w * h * 4);
-  shift(); idPass(rt, w, h, px); rt.dispose(); const a = new Map();
-  const each = f => { for (let i = 0, y = 0; y < h; y++) for (let x = 0; x < w; x++, i += 4) { const id = px[i] + px[i + 1] * 256 - 1; if (id >= 0) f(id, x, y); } };
+  const w = Math.round(innerWidth / 3), h = Math.round(innerHeight / 3), at = idImage(w, h), a = new Map();
+  const each = f => { for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const id = at(x, h - 1 - y); if (id >= 0) f(id, x, y); } };
   each((id, x, y) => { let q = a.get(id); if (!q) a.set(id, q = { n: 0, x: 0, y: 0, d: 1e9 }); q.n++; q.x += x; q.y += y; });
   each((id, x, y) => { const q = a.get(id), d = (x - q.x / q.n) ** 2 + (y - q.y / q.n) ** 2; if (d < q.d) { q.d = d; q.px = x; q.py = y; } });
   pins = []; $('labels').replaceChildren(); $('pins').replaceChildren();
@@ -319,7 +340,7 @@ function buildPins() {
     const s = byId[id], L = layers[s.L]; if (!L) continue; const { span, origin } = M.quant; let best = 1e9, bi = 0;
     for (let k = s.i[0]; k < s.i[0] + s.i[1]; k++) { const v = L.idx[k] * 4; const d = (L.pos[v] / 65535 * span + origin[0] - p[2]) ** 2 + (L.pos[v + 1] / 65535 * span + origin[1] - p[3]) ** 2 + (L.pos[v + 2] / 65535 * span + origin[2] - p[4]) ** 2; if (d < best) { best = d; bi = v; } }
     const off = t => { const a = L.alt[t], m = M.quant.morph; return a ? new THREE.Vector3(a[bi] * m, a[bi + 2] * m, -a[bi + 1] * m) : new THREE.Vector3(); };
-    addPin(p[0], () => info(p), { id, d: [1, 2, 3, 4].map(off), p: new THREE.Vector3(p[2], p[4], -p[3]), n: new THREE.Vector3(L.nor[bi], L.nor[bi + 2], -L.nor[bi + 1]).normalize() });
+    addPin(p[0], () => info(p), { id, d: morphAttrs.map((_, i) => off(i + 1)), p: new THREE.Vector3(p[2], p[4], -p[3]), n: new THREE.Vector3(L.nor[bi], L.nor[bi + 2], -L.nor[bi + 1]).normalize() });
   }
 }
 function drawPins() {
@@ -330,7 +351,7 @@ function drawPins() {
   for (const q of pins) {
     if (q.sx !== undefined) { q.x = q.sx; q.y = q.sy; q.on = q.x > pd.l && q.x < W - pd.r && q.y > pd.t - 20 && q.y < H - pd.b + 20; if (q.on) vis[q.x < (lo + hi) / 2 ? 0 : 1].push(q); continue; }
     Q.copy(camera.position).sub(q.p).normalize(); const face = q.n.dot(Q) > .12;
-    V.copy(q.p); const o = q.id * 4, sp = M.quant.span; q.d?.forEach((v, k) => V.addScaledVector(v, shape.getComponent(k))); V.x += offData[o] * sp; V.y += offData[o + 2] * sp; V.z -= offData[o + 1] * sp; V.project(camera);
+    V.copy(q.p); const o = q.id * 4, sp = M.quant.span; q.d?.forEach((v, k) => V.addScaledVector(v, shape[k])); V.x += offData[o] * sp; V.y += offData[o + 2] * sp; V.z -= offData[o + 1] * sp; V.project(camera);
     q.x = (V.x + 1) / 2 * W; q.y = (1 - V.y) / 2 * H; q.on = face && V.z < 1 && q.x > pd.l && q.x < W - pd.r && q.y > pd.t && q.y < H - pd.b;
     if (q.on) vis[q.x < (lo + hi) / 2 ? 0 : 1].push(q);
   }
@@ -357,16 +378,27 @@ function buildLayers() {
     L.groups.forEach((g, j) => { const c = el('input', { type: 'checkbox', checked: true, id: `g-${L.key}-${j}`, onchange: () => { push(); st.grp[i][j] = c.checked; if (st.iso) st.iso = null; select(st.sel); } }); sub.append(el('li', {}, el('label', {}, c, g))); });
     if (L.key === 'lymph') sub.append(el('li', { className: 'hint', textContent: 'The source atlas has no lymph vessels, only nodes and organs.' }));
     const only = el('button', { className: 'nm', textContent: L.label, title: 'Show only this layer, with a ghosted skeleton', onclick: () => { push(); st.iso = null; const solo = st.lay.every((v, k) => k === i ? v === 2 : k === layerIdx.skeleton ? v < 2 : !v); st.lay = st.lay.map((_, k) => solo ? (k === layerIdx.attach ? 0 : 2) : k === i ? 2 : k === layerIdx.skeleton ? 1 : 0); select(null); } });
-    const row = el('div', { className: 'row' }, tw, only, seg); li.append(row, sub); $('layerList').append(li); L.ui = { row, seg, sub };
+    const available = [0, 1].map(sex => L.groups.map((_, j) => S.some(s => s.L === i && s.g === j && inBody(s, sex))));
+    const row = el('div', { className: 'row' }, tw, only, seg);
+    li.append(row, sub); $('layerList').append(li); L.ui = { row, seg, sub, available };
   });
 }
 function refresh() {
-  const order = layerIdx.attach, first = st.sex ? layerIdx.fascia : 0; let n = first; while (n < order && st.lay[n] === 0) n++;
-  $('peel').min = first; $('peel').value = Math.min(n, order - 1); $('peelOut').textContent = n === first ? (first ? 'Fascia and below' : 'Whole body') : n >= order ? 'Nothing left' : 'Down to ' + M.layers[n].label.toLowerCase();
-  M.layers.forEach((L, i) => { const none = i < first; L.ui.row.title = none ? 'The female body is shown from the fascia down' : ''; [...L.ui.row.querySelectorAll('button')].forEach(b => b.disabled = none); if (none) L.ui.sub.hidden = true; L.ui.row.classList.toggle('off', none || !st.lay[i]);[2, 1, 0].forEach((v, k) => L.ui.seg.children[k].setAttribute('aria-pressed', st.lay[i] === v)); [...L.ui.sub.querySelectorAll('input')].forEach((c, j) => c.checked = st.grp[i][j]); });
+  const order = layerIdx.attach;
+  let n = 0; while (n < order && st.lay[n] === 0) n++;
+  $('peel').value = Math.min(n, order - 1);
+  $('peelOut').textContent = n === 0 ? 'Whole body' : n >= order ? 'Nothing left' : 'Down to ' + M.layers[n].label.toLowerCase();
+  M.layers.forEach(({ ui }, i) => {
+    ui.row.classList.toggle('off', !st.lay[i]);
+    [2, 1, 0].forEach((v, k) => ui.seg.children[k].setAttribute('aria-pressed', st.lay[i] === v));
+    ui.sub.querySelectorAll('input').forEach((c, j) => {
+      c.checked = st.grp[i][j];
+      c.closest('li').hidden = !ui.available[st.sex][j];
+    });
+  });
   $('iso').hidden = !st.iso; $('isoGhost').checked = st.ghost; $('isoPins').checked = st.pins; buildPins(); redraw();
 }
-$('peel').addEventListener('input', e => { const n = +e.target.value; push(); st.iso = null; st.hidden.clear(); st.shown.clear(); st.lay = st.lay.map((v, i) => i === layerIdx.attach ? v : i < n && !(st.sex && n === layerIdx.fascia) ? 0 : 2); select(null); });
+$('peel').addEventListener('input', e => { const n = +e.target.value; push(); st.iso = null; st.hidden.clear(); st.shown.clear(); st.lay = st.lay.map((v, i) => i === layerIdx.attach ? v : i < n ? 0 : 2); select(null); });
 $('explode').addEventListener('input', e => { explode = +e.target.value; clearAuto(); sync(); });
 $('explode').addEventListener('change', () => { if (st.iso) frame([...st.iso.set]); });
 function clearAuto() { still = 0; if (auto && pins.length) { pins = []; $('labels').replaceChildren(); $('pins').replaceChildren(); } }
@@ -390,7 +422,7 @@ document.querySelectorAll('[data-sex]').forEach(b => b.onclick = () => { if (M &
 /* ---------- search ---------- */
 let entries = [], hits = [], at = 0;
 const norm = t => t.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/oesoph/g, 'esoph').replace(/caec/g, 'cec').replace(/aem/g, 'em').replace(/coeli/g, 'celi').replace(/[^a-z0-9 ]/g, ' ');
-const ALSO = { 'Calcaneal tendon': 'achilles', Hypophysis: 'pituitary', 'Suprarenal gland': 'adrenal', Clavicle: 'collarbone', Scapula: 'shoulder blade', Patella: 'kneecap', Mandible: 'jaw', Tibia: 'shin', Trachea: 'windpipe', Oesophagus: 'food pipe,gullet', 'Jejunum and ileum': 'small bowel,small intestine', 'Urinary bladder': 'bladder', 'Vermiform appendix': 'appendix', Femur: 'thigh bone', Humerus: 'upper arm bone', 'Ductus deferens': 'vas deferens', Eyeball: 'eye', 'Palatine tonsil': 'tonsils', 'Bones of cranium': 'skull,cranium', 'Vertebral column': 'spine,backbone', 'Rectus abdominis muscle': 'abs,six pack', 'Descending and sigmoid colon': 'large bowel', 'Bronchial tree': 'airways', 'Pubis': 'pubic bone', 'Skeletal system': 'skeleton,bones', Sternum: 'breastbone', 'Subcutaneous fat of abdomen': 'belly fat,fat,body fat', 'Greater omentum': 'visceral fat', 'Muscular system': 'muscles', Uterus: 'womb', 'Fallopian tube': 'oviduct,uterine tube', Ovary: 'ovaries', Cervix: 'neck of womb', 'Female genital system': 'female reproductive system', 'Male genital system': 'male reproductive system' };
+const ALSO = { 'Calcaneal tendon': 'achilles', Hypophysis: 'pituitary', 'Suprarenal gland': 'adrenal', Clavicle: 'collarbone', Scapula: 'shoulder blade', Patella: 'kneecap', Mandible: 'jaw', Tibia: 'shin', Trachea: 'windpipe', Oesophagus: 'food pipe,gullet', 'Jejunum and ileum': 'small bowel,small intestine', 'Urinary bladder': 'bladder', 'Vermiform appendix': 'appendix', Femur: 'thigh bone', Humerus: 'upper arm bone', 'Ductus deferens': 'vas deferens', Eyeball: 'eye', 'Palatine tonsil': 'tonsils', 'Bones of cranium': 'skull,cranium', 'Vertebral column': 'spine,backbone', 'Rectus abdominis muscle': 'abs,six pack', 'Descending and sigmoid colon': 'large bowel', 'Bronchial tree': 'airways', 'Pubis': 'pubic bone', 'Skeletal system': 'skeleton,bones', Sternum: 'breastbone', 'Subcutaneous fat of abdomen': 'belly fat,fat,body fat', 'Greater omentum': 'visceral fat', 'Muscular system': 'muscles', Uterus: 'womb', 'Fallopian tube': 'oviduct,uterine tube', Ovary: 'ovaries', Breast: 'breasts', 'Mammary gland': 'breast gland', 'Lactiferous ducts': 'milk ducts', Vulva: 'female external genitalia,external female genitalia', 'Labium majus': 'labia majora,outer labia', 'Labium minus': 'labia minora,inner labia', Cervix: 'neck of womb', 'Female genital system': 'female reproductive system', 'Male genital system': 'male reproductive system' };
 const alias = n => (ALSO[n] || '').split(',').map(a => norm(a).trim()).filter(Boolean);
 function buildSearch() {
   const whose = ids => { const has = k => ids.some(i => inBody(byId[i], k)); return has(0) ? has(1) ? 0 : 1 : 2; };
@@ -443,7 +475,8 @@ let prev = 0;
 function loop(t = 0) {
   requestAnimationFrame(loop); const dt = Math.min(50, t - prev); prev = t;
   if (fly) { fly.t = Math.min(1, fly.t + dt / 650); const k = 1 - (1 - fly.t) ** 3; camera.position.lerpVectors(fly.p0, fly.p1, k); ctl.target.lerpVectors(fly.q0, fly.q1, k); if (fly.t === 1) fly = null; dirty = true; }
-  if (morph) { morph.t = Math.min(1, morph.t + dt / 900); const k = morph.t * morph.t * (3 - 2 * morph.t); shape.lerpVectors(morph.a, morph.b, k); if (morph.t === 1) { morph = null; if (shown !== st.sex) { shown = st.sex; sync(); } } dirty = true; }
+  if (morph) { morph.t = Math.min(1, morph.t + dt / 900); const k = morph.t * morph.t * (3 - 2 * morph.t); for (let i = 0; i < shape.length; i++) shape[i] = morph.a[i] * (1 - k) + morph.b[i] * k;
+    if (morph.t === 1) morph = null; dirty = true; }
   ctl.update();
   if (mouse && t - hoverT > 70 && M && !fly) { hoverT = t; const [x, y] = mouse; $('tip').style.left = Math.min(x + 14, innerWidth - 290) + 'px'; $('tip').style.top = y + 16 + 'px'; setHover(pick(x, y)); mouse = null; }
   if (auto && !fly && !dirty && still >= 0 && (still += dt) > 180) { still = -1; autoPins(); drawPins(); }
@@ -453,4 +486,4 @@ function loop(t = 0) {
 }
 addEventListener('resize', resize);
 boot().catch(e => { console.error(e); $('load').hidden = false; $('loadText').textContent = 'The model could not be loaded. Reload the page to try again.'; $('loadBar').hidden = true; });
-if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) window.atlas = { st, shape, camera, ctl, pick, frame, get M() { return M; }, get mode() { return mode; } };
+if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) window.atlas = { st, shape, camera, ctl, pick, idImage, frame, get M() { return M; }, get mode() { return mode; } };

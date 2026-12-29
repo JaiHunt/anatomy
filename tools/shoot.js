@@ -26,12 +26,14 @@ const scenes = {
   spread: async p => { await peel(p, 4); await p.fill('#explode', '45'); },
   tablet: async p => { await p.setViewportSize({ width: 1024, height: 768 }); await find(p, 'left kidney'); },
   face: async p => { await p.evaluate(() => { const S = atlas.M.structs.filter(s => /^(Orbital region|Oral region|Frontal region)/.test(s.n)).map(s => s.id); atlas.frame(S, [.3, 0, 1], true); }); },
+  breast: async p => { await find(p, 'left breast'); },
+  vulva: async p => { await find(p, 'vulva'); },
   womb: async p => { await find(p, 'uterus'); },
   femalegenital: async p => { await find(p, 'female genital system'); },
   context: async p => { await find(p, 'stomach'); await p.check('#isoGhost'); },
 };
-// bodies: <lean|obese|female|femalelean>-<peel>-<view>, such as obese-0-left. The female body starts at peel 2
-const body = async (p, n) => { const [t, k, v] = n.split('-'), her = t.startsWith('female'); if (her) await p.click('[data-sex="1"]'); if (t !== 'female') await p.click(`[data-body="${t.endsWith('lean') ? 1 : 2}"]`); await p.waitForFunction(k => atlas.shape.getComponent(k) > .999, { lean: 0, obese: 1, female: 2, female_lean: 3 }[t.replace('femalelean', 'female_lean')]); if (+k) await peel(p, +k); if (v) await p.click(`[data-view=${v}]`); };
+// bodies: <lean|obese|female|femalelean|femaleobese>-<peel>-<view>, such as obese-0-left
+const body = async (p, n) => { const [t, k, v] = n.split('-'), her = t.startsWith('female'); if (her) await p.click('[data-sex="1"]'); if (t !== 'female') await p.click(`[data-body="${t.endsWith('lean') ? 1 : 2}"]`); await p.waitForFunction(k => atlas.shape[k] > .999, { lean: 0, obese: 1, female: 2, femalelean: 3, femaleobese: 4 }[t]); if (+k) await peel(p, +k); if (v) await p.click(`[data-view=${v}]`); };
 // close-ups: at_<lean|obese|scan>_<peel>_x_y_z_distance, in metres from the front, negative distance from behind
 const at = async (p, n) => { const [, t, k, x, y, z, d] = n.split('_'); if (t !== 'scan') await body(p, t + '-0'); if (+k) await peel(p, +k); await p.waitForTimeout(200); await p.evaluate(([x, y, z, d]) => { atlas.ctl.enableDamping = false; atlas.ctl.target.set(x, z, -y); atlas.camera.position.set(x, z, -y + d); atlas.ctl.dispatchEvent({ type: 'change' }); }, [x, y, z, d].map(Number)); };
 const peel = (p, n) => p.locator('#peel').fill(String(n));

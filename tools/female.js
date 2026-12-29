@@ -1,4 +1,4 @@
-// The female body, from the fascia down: how each bone of the atlas (one adult male) is reshaped, and the internal organs only she has.
+// The female frame and organs: how each bone of the atlas (one adult male) is reshaped, and the internal organs only she has.
 // Pelvis and pelvic organs come from the Visible Human female; other proportions are average adult ratios.
 import fs from 'node:fs';
 import path from 'node:path';
